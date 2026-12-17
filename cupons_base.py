@@ -27,7 +27,6 @@ FONTES = [
     ("Telegram cupons_mercadolivre", "telegram", "https://t.me/s/cupons_mercadolivre"),
     ("Telegram promocoesdodia", "telegram", "https://t.me/s/promocoesdodia"),
     ("Cuponation", "pagina", "https://www.cuponation.com.br/cupom-de-desconto-mercado-livre"),
-    ("Pelando", "pagina", "https://www.pelando.com.br/cupons-de-descontos/mercado-livre"),
 ]
 AGENTE = "ListaDeCupons/1.0 (uso pessoal; uma consulta por dia)"
 PAUSA = 3  # segundos entre consultas
@@ -42,7 +41,10 @@ NAO_SAO_CODIGOS = set(
 )
 VALOR = r"R\$\s*(\d{1,3}(?:\.\d{3})+(?:,\d{2})?|\d+(?:,\d{2})?)"
 RE_CODIGO = re.compile(r"[A-Z0-9]{4,24}")
-RE_CODIGO_NA_FRASE = re.compile(r"(?i:cupom|c[oó]digo)\s*[:\-–]\s*([A-Z0-9]{4,24})\b")
+RE_CODIGO_NA_FRASE = re.compile(r"(?i:cupom|c[oó]digo|voucher)\s*[:\-–]?\s*([A-Z0-9]{4,24})\b")
+RE_EXPIRA_DIAS = re.compile(r"expira em (\d{1,3}) dias?", re.I)
+RE_CATEGORIA = re.compile(r"(?:^|\n )\(([^()\n]{3,40})\)(?= \n|$)")
+ONDE_GENERICO = ("compra", "produto", "iten", "toda", "todo", "vári", "vari", "seleç", "selecion", "oferta", "carrinho", "site")
 RE_PORCENTO = re.compile(r"(\d{1,2})\s*%")
 RE_REAIS_OFF = re.compile(VALOR + r"\s*(?:OFF|de desconto)", re.I)
 RE_MINIMO = re.compile(r"(?:acima de|a partir de|m[ií]nim[oa](?: de)?:?)\s*" + VALOR, re.I)
@@ -138,6 +140,8 @@ class Telegram(HTMLParser):
                 self.prof += 1
             elif tag == "br":
                 self.mensagens[-1]["texto"] += "\n"
+            elif tag == "code":  # o canal marca o código com <code>: vira uma linha própria
+                self.mensagens[-1]["texto"] += "\n"
         elif (tag == "div" and self.mensagens and "tgme_widget_message_text" in classes
               and "js-message_reply_text" not in classes):
             self.prof = 1
@@ -150,6 +154,8 @@ class Telegram(HTMLParser):
     def handle_endtag(self, tag):
         if tag == "div" and self.prof:
             self.prof -= 1
+        elif tag == "code" and self.prof:
+            self.mensagens[-1]["texto"] += "\n"
 
     def handle_data(self, data):
         if self.prof:
@@ -176,10 +182,16 @@ def ler_regras(trecho, agora):
         r["minimo"] = numero(m[1])
     if r["desconto"].endswith("%") and (m := RE_TETO.search(trecho)):
         r["teto"] = numero(m[1])
-    if m := RE_ONDE.search(trecho):
+    if (m := RE_CATEGORIA.search(trecho)) and "meli" not in m[1].lower():
+        r["onde"] = m[1].strip()
+    elif (m := RE_ONDE.search(trecho)) and not m[1].strip().lower().startswith(ONDE_GENERICO):
         r["onde"] = m[1].strip()
     r["meli_mais"] = bool(re.search(r"meli\s?(?:\+|mais)", trecho, re.I))
-    if m := RE_VALIDADE.search(trecho):
+    if m := RE_EXPIRA_DIAS.search(trecho):
+        r["validade"] = (agora + timedelta(days=int(m[1]))).replace(hour=23, minute=59)
+    elif re.search(r"expira hoje|v[aá]lido (?:s[oó] )?hoje", trecho, re.I):
+        r["validade"] = agora.replace(hour=23, minute=59)
+    elif m := RE_VALIDADE.search(trecho):
         try:
             fim = datetime(int(m[3] or agora.year), int(m[2]), int(m[1]), 23, 59, tzinfo=BRT)
             # "válido até 05/01" lido em dezembro é do ano seguinte
@@ -219,10 +231,10 @@ def extrair(texto, fonte, agora):
             trecho = linhas[i]
         elif antes:
             inicio = com_codigo[n - 1][0] + 1 if n else 0
-            trecho = " \n ".join(linhas[max(inicio, i - 5):i])
+            trecho = " \n ".join(linhas[max(inicio, i - 12):i + 1])
         else:
             fim = com_codigo[n + 1][0] if n + 1 < len(com_codigo) else len(linhas)
-            trecho = " \n ".join(linhas[i + 1:min(fim, i + 6)])
+            trecho = " \n ".join(linhas[i:min(fim, i + 6)])
         regras = ler_regras(trecho, agora)
         baixo = trecho.lower()
         if not regras["desconto"] or "esgotad" in baixo or "expirad" in baixo:
