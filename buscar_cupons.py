@@ -21,6 +21,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from cupons_base import *  # noqa: F401,F403
+import painel
 from cupons_base import AGENTE, BRT, FONTES, PAUSA, extrair, extrair_html, reais, Cupom
 
 def baixar(url):
@@ -95,6 +96,20 @@ def gravar(cupons, falhas, pasta, config, agora):
                         " ou ".join(v.strftime("%d/%m/%Y") for v in c.valores("validade")),
                         " / ".join(c.valores("onde")), "sim" if any(a.meli_mais for a in c.achados) else "",
                         c.situacao, ", ".join(c.fontes), c.achados[0].contexto])
+    dados = []
+    for c in cupons:
+        d = descrever(c)
+        validade = c.valores("validade")
+        dados.append({
+            "codigo": c.codigo, "desconto": " ou ".join(c.valores("desconto")),
+            "onde": (c.valores("onde") or [""])[0], "regras": [p[0].upper() + p[1:] for p in d[1:]],
+            "situacao": c.situacao, "fontes": c.fontes, "conflito": bool(c.conflitos),
+            "post": "" if c.conflitos else post(c, config),
+            "vence_hoje": bool(validade) and min(validade).date() == dia.date(),
+        })
+    pagina = painel.gerar(dados, f"{dia:%d/%m/%Y %H:%M}", falhas)
+    (pasta / "painel.html").write_text(pagina, encoding="utf-8")
+    base.with_suffix(".html").write_text(pagina, encoding="utf-8")
     return base.with_suffix(".md")
 
 
