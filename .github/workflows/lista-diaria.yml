@@ -1,0 +1,29 @@
+name: Lista diária de cupons
+
+on:
+  schedule:
+    - cron: "43 11 * * *"  # 8h43 em Brasília (o GitHub usa UTC e pode atrasar)
+  workflow_dispatch:       # botão "Run workflow" para rodar na hora
+
+permissions:
+  contents: write
+
+concurrency: lista-diaria
+
+jobs:
+  buscar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Testar o programa
+        run: python3 test_buscar_cupons.py
+      - name: Buscar cupons
+        run: python3 buscar_cupons.py
+      - name: Mostrar e guardar a lista
+        run: |
+          cat "$(ls listas/*.md | tail -1)" >> "$GITHUB_STEP_SUMMARY"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add listas
+          git diff --cached --quiet || { git commit -m "Lista de cupons do dia"; git push; }
